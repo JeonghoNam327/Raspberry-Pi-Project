@@ -1,0 +1,93 @@
+<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SeaFormer Live</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#10151c;color:#ebf1f7;font:14px system-ui,sans-serif}
+main{height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr) auto;padding:14px;gap:12px}
+header,footer,nav,label{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,footer{justify-content:space-between}strong{font-size:20px}b,output{color:#70ebcf}
+button,select{font:inherit;color:inherit;border:1px solid #415063;background:#1c2633;border-radius:7px;padding:7px;cursor:pointer}
+button.active{background:#70ebcf;color:#072925;border-color:transparent}
+section{display:grid;grid-template-columns:minmax(0,1fr) 186px;min-height:0;gap:12px}
+canvas{background:#06090c;width:100%;height:100%;min-height:0;object-fit:contain;border-radius:9px}
+aside{background:#19222d;padding:12px;border-radius:9px;overflow:auto}
+small{color:#a7b9c9;letter-spacing:1px}#legend div{display:flex;gap:7px;align-items:center;margin:12px 0;text-transform:capitalize}
+i{width:12px;height:12px;border-radius:3px;flex:none}em{margin-left:auto;font-style:normal;color:#b2c2d1}
+aside label{gap:3px;justify-content:space-between;margin:8px 0}footer{font-variant-numeric:tabular-nums;color:#bdc9d9}
+@media(max-height:580px),(max-width:850px){main{padding:6px;gap:6px}body{font-size:12px}button,select{padding:4px}section{grid-template-columns:minmax(0,1fr) 166px}aside{padding:7px}#legend div{margin:3px 0}strong{font-size:16px}}
+</style>
+<main><header><strong>SeaFormer <b>Live</b></strong><nav>
+<button data-mode="original">Original</button><button class="active" data-mode="overlay">Overlay</button><button data-mode="mask">Mask</button>
+</nav><nav><button id="pause">Pause</button><button id="fullscreen">Fullscreen</button></nav></header>
+<section><canvas width="640" height="480"></canvas><aside>
+<small>MODEL</small>
+<label>Resolution<select id="resolution"><option>384x288</option><option>416x320</option><option>512x384</option></select></label>
+<label>Stability<select id="stability"><option value="fast">Fast</option><option value="off">Off</option><option value="balanced">Balanced</option><option value="strong">Strong</option></select></label>
+<small>VIEW</small>
+<label>Palette<select id="palette"><option value="contrast">Contrast</option><option value="ade">ADE20K</option></select></label>
+<label>Opacity<select id="opacity"><option>50</option><option>65</option><option selected>70</option><option>75</option></select>%</label>
+<label>Outlines<input type="checkbox" id="edges" checked></label>
+<small>TOP CLASSES / EST.</small><div id="legend"></div></aside></section>
+<footer><span>Display <output id="fps">-</output> FPS</span><span>Pipeline <output id="rate">-</output> FPS</span>
+<span title="Frame received to JPEG ready">Ready p95 <output id="ms">-</output> ms</span>
+<span id="info"></span><b id="status">Connecting...</b></footer></main>
+<script>
+const $=s=>document.querySelector(s), canvas=$('canvas'),ctx=canvas.getContext('2d',{alpha:false})
+let mode='overlay',paused=false,seq=0,times=[],last=0,chain=Promise.resolve()
+function send(){
+ const body=JSON.stringify([mode,$('#palette').value,+$('#opacity').value,$('#edges').checked,$('#resolution').value,$('#stability').value])
+ chain=chain.then(async()=>{
+ const r=await fetch('/view',{method:'POST',headers:{'X-View':'1'},body})
+ if(!r.ok)throw Error()
+ }).catch(()=>$('#status').textContent='View update failed')
+}
+document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{
+ $('.active').classList.remove('active');b.classList.add('active');mode=b.dataset.mode;send()
+})
+document.querySelectorAll('select,input').forEach(e=>e.onchange=()=>{times=[];send()})
+$('#pause').onclick=()=>{
+ paused=!paused; times=[];$('#fps').value='-';$('#pause').textContent=paused?'Resume':'Pause'
+ document.querySelectorAll('[data-mode],select,input').forEach(b=>b.disabled=paused)
+}
+$('#fullscreen').onclick=()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen()
+document.onfullscreenchange=()=>$('#fullscreen').textContent=document.fullscreenElement?'Exit fullscreen':'Fullscreen'
+const wait=ms=>new Promise(r=>setTimeout(r,ms))
+async function loop(){
+ while(true){
+ if(paused){await wait(100);continue}
+ try{
+ const r=await fetch('/frame?after='+seq,{cache:'no-store'})
+ if(r.status!==200){await wait(150);continue}
+ const pic=await createImageBitmap(await r.blob())
+ await new Promise(requestAnimationFrame)
+ if(paused){pic.close();continue}
+ if(canvas.width!==pic.width||canvas.height!==pic.height){canvas.width=pic.width;canvas.height=pic.height}
+ ctx.drawImage(pic,0,0);pic.close();seq=+r.headers.get('X-Frame-Sequence')
+ last=performance.now();times.push(last);while(times[0]<last-3000)times.shift()
+ if(times.length>1)$('#fps').value=(1000*(times.length-1)/(last-times[0])).toFixed(1)
+ $('#legend').replaceChildren(...JSON.parse(r.headers.get('X-Legend')).map(([name,c,p])=>{
+ const d=document.createElement('div'),i=document.createElement('i'),e=document.createElement('em')
+ i.style.background='rgb('+c+')';e.textContent=p+'%';d.append(i,name,e);return d
+ }))
+ }catch{await wait(400)}
+ }}
+async function stats(){
+ try{
+ const s=await(await fetch('/status')).json()
+ $('#rate').value=s.stream_fps?.toFixed(1)??'-'
+ $('#ms').value=s.timing_ms.frame_ready?.p95.toFixed(0)??'-'
+ $('#info').textContent='Camera '+(s.frame_wh?.join('x')||'-')+' '+(s.capture_fps?.toFixed(1)??'-')+' FPS'+' / Model '+s.model+' FP32 / '+s.stability
+ const stale=!last||performance.now()-last>3000
+ if(stale)$('#fps').value='-'
+ $('#status').textContent=s.error||(s.requested[0]!==s.model||s.requested[1]!==s.stability?'Switching...':'')||(paused?'Paused':stale?'Waiting for frames':'')
+ }catch{$('#status').textContent='Disconnected'}
+}
+async function boot(){
+ try{
+ const s=await(await fetch('/status')).json()
+ $('#resolution').value=s.requested[0];$('#stability').value=s.requested[1]
+ send();loop();stats();setInterval(stats,1000)
+ }catch{setTimeout(boot,1000)}
+}
+boot()
+</script></html>

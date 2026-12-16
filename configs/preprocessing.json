@@ -1,0 +1,26 @@
+{
+  "input_shape_nchw": [
+    1,
+    3,
+    288,
+    384
+  ],
+  "dtype": "float32",
+  "image_scale": [
+    384,
+    288
+  ],
+  "resize_to_multiple": 32,
+  "mean": [
+    123.675,
+    116.28,
+    103.53
+  ],
+  "std": [
+    58.395,
+    57.12,
+    57.375
+  ],
+  "to_rgb": true,
+  "align_corners": false
+}

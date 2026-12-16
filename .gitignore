@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.py[cod]
+*.so
+*.whl
+*.zip
+results/
+kernels/
+.DS_Store
+.vscode/
+.idea/
